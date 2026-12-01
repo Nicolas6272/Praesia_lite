@@ -66,6 +66,21 @@ pub enum DeclineReason {
     InvalidAmount,
 }
 
+impl DeclineReason {
+    /// Explication lisible (CLI, API, agent IA). `match` exhaustif : une
+    /// nouvelle variante ne compile pas tant qu'elle n'a pas son texte.
+    pub fn explain(&self) -> &'static str {
+        match self {
+            DeclineReason::RecipientNotAllowed => "aucun mandat pour ce destinataire sur ce compte",
+            DeclineReason::AmountOverLimit => {
+                "montant au-dessus du plafond par opération du mandat"
+            }
+            DeclineReason::InsufficientFunds => "solde insuffisant",
+            DeclineReason::InvalidAmount => "montant invalide (0)",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Decision {
     Approved,
@@ -83,6 +98,7 @@ pub enum Decision {
 pub enum PaymentError {
     AccountNotFound(AccountId),
     AccountAlreadyExists(AccountId),
+    MandateAlreadyExists(MandateId),
     /// Invariant violé : `debit` appelé sur un solde insuffisant.
     /// Ne devrait jamais arriver si `authorize` a été respecté.
     Overdraft,

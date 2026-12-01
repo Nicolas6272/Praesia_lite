@@ -108,10 +108,13 @@ impl PaymentEngine {
         Ok(())
     }
 
-    /// Ajoute un mandat. Refuse un mandat sur un compte inexistant.
+    /// Ajoute un mandat. Refuse un mandat sur un compte inexistant ou un id déjà pris.
     pub fn create_mandate(&mut self, mandate: Mandate) -> Result<(), PaymentError> {
         if self.find_account(&mandate.account_id).is_none() {
             return Err(PaymentError::AccountNotFound(mandate.account_id));
+        }
+        if self.mandates.iter().any(|m| m.id == mandate.id) {
+            return Err(PaymentError::MandateAlreadyExists(mandate.id));
         }
         self.mandates.push(mandate);
         Ok(())
@@ -164,6 +167,10 @@ impl PaymentEngine {
         });
 
         Ok(decision)
+    }
+
+    pub fn get_account(&self, id: &AccountId) -> Option<&Account> {
+        self.find_account(id)
     }
 
     pub fn get_history(&self) -> &[HistoryEntry] {
@@ -448,6 +455,18 @@ mod tests {
             result,
             Err(PaymentError::AccountAlreadyExists(AccountId(
                 "acc-1".into()
+            )))
+        );
+    }
+
+    #[test]
+    fn duplicate_mandate_id_is_rejected() {
+        let mut engine = engine();
+        let result = engine.create_mandate(amazon_mandate(1_000));
+        assert_eq!(
+            result,
+            Err(PaymentError::MandateAlreadyExists(MandateId(
+                "mdt-1".into()
             )))
         );
     }

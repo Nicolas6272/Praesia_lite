@@ -4,9 +4,7 @@
 //!   cargo run -- --json  → idem, puis l'état complet en JSON (serde)
 
 use praesia_lite::engine::PaymentEngine;
-use praesia_lite::model::{
-    AccountId, Decision, DeclineReason, Mandate, MandateId, PaymentError, PaymentRequest,
-};
+use praesia_lite::model::{AccountId, Decision, Mandate, MandateId, PaymentError, PaymentRequest};
 use praesia_lite::money::Money;
 
 fn main() {
@@ -90,20 +88,12 @@ fn main() {
     }
 }
 
-/// `match` EXHAUSTIF : ajoute une variante à `DeclineReason` et ce code ne
-/// compile plus tant qu'elle n'est pas traitée ici.
+/// `match` EXHAUSTIF : ajoute une variante à `Decision` et ce code ne
+/// compile plus tant qu'elle n'est pas traitée ici (idem `DeclineReason::explain`).
 fn describe(decision: Decision) -> String {
     match decision {
         Decision::Approved => "✅ APPROUVÉ".into(),
-        Decision::Declined(reason) => {
-            let why = match reason {
-                DeclineReason::RecipientNotAllowed => "aucun mandat pour ce destinataire",
-                DeclineReason::AmountOverLimit => "montant au-dessus du plafond du mandat",
-                DeclineReason::InsufficientFunds => "solde insuffisant",
-                DeclineReason::InvalidAmount => "montant invalide (0)",
-            };
-            format!("❌ REFUSÉ : {why} ({reason:?})")
-        }
+        Decision::Declined(reason) => format!("❌ REFUSÉ : {} ({reason:?})", reason.explain()),
     }
 }
 
@@ -111,6 +101,7 @@ fn describe_error(error: &PaymentError) -> String {
     match error {
         PaymentError::AccountNotFound(id) => format!("compte {} introuvable", id.0),
         PaymentError::AccountAlreadyExists(id) => format!("compte {} déjà existant", id.0),
+        PaymentError::MandateAlreadyExists(id) => format!("mandat {} déjà existant", id.0),
         PaymentError::Overdraft => "découvert refusé (invariant violé)".into(),
     }
 }

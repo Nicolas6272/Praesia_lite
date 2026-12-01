@@ -8,11 +8,12 @@ seule question : **ce paiement est-il autorisé par un mandat humain ?**
 ## Lancer
 
 ```bash
-cargo test              # 29 tests
+cargo test              # 34 tests (moteur + API)
 cargo run               # scénario de démo
 cargo run -- --json     # idem + état complet sérialisé en JSON
 cargo clippy            # linter (≈ ESLint)
 cargo fmt               # formateur (≈ Prettier)
+cargo run --bin server  # V2 : API HTTP sur http://127.0.0.1:3000
 ```
 
 Sortie de `cargo run` :
@@ -54,7 +55,10 @@ acc-404 → Amazon             5.00 €  (Compte inexistant)
 src/money.rs    Money : parsing "49.99" → 4999 centimes, affichage, soustraction sûre
 src/model.rs    les types du domaine, sans logique
 src/engine.rs   authorize (pure) · debit (seule écriture) · PaymentEngine (état + historique)
+src/api.rs      V2 : routes Axum, DTO, erreurs HTTP, sauvegarde JSON
 src/main.rs     CLI de démo
+src/bin/server.rs  V2 : démarrage du serveur HTTP
+mcp/            V3 : serveur MCP TypeScript
 ```
 
 Trois niveaux, du plus pur au plus "effet de bord" :
@@ -80,8 +84,8 @@ enregistré.
 Montants : `"49.99"`, `"49.9"` (= 49,90 €), `"49"`. Refusés : plus de 2
 décimales, signe, espaces, virgule, `"5."`, `".5"`, dépassement de `u64`.
 
-**Hors scope assumé** : idempotence, concurrence, révocation/modification de
-mandat, multi-devises, casse des noms de destinataires (comparaison exacte).
+**Hors scope assumé** : idempotence, concurrence distribuée (un seul
+process, verrou en mémoire), révocation/modification de mandat, multi-devises, casse des noms de destinataires (comparaison exacte).
 
 ## Pourquoi Rust pour ça
 
@@ -117,9 +121,96 @@ plusieurs en erreurs de compilation.
   et figent les cas limites (pile au plafond, 1 centime au-dessus, ordre
   des règles).
 
+## V2 : API HTTP (Axum)
+
+```bash
+cargo run --bin server
+```
+
+| Route | Rôle |
+|---|---|
+| `POST /accounts` `{id, initial_balance}` | créer un compte (409 si l'id existe) |
+| `POST /mandates` `{id, account_id, recipient, max_per_payment}` | créer un mandat (404 si compte inconnu) |
+| `POST /payments` `{account_id, recipient, amount, reason}` | demander un paiement |
+| `GET /accounts/{id}/balance` | solde |
+| `GET /history[?account_id=]` | historique des décisions |
+
+Un **refus** est un `200` avec `"status": "declined"` et la raison. Les codes
+d'erreur HTTP sont réservés aux demandes impossibles à évaluer (compte
+inconnu → 404, montant `"1.999"` → 400) : la même distinction que
+`Result<Decision, PaymentError>`.
+
+Les montants arrivent en texte (`"49.99"`) et passent par le même
+`Money::from_str` que la CLI.
+
+L'état est partagé entre threads par `Arc<Mutex<PaymentEngine>>` : les
+paiements sont sérialisés, deux débits ne peuvent pas se chevaucher. Il est
+sauvegardé après chaque modification dans `praesia-state.json` (écriture
+dans un fichier temporaire puis renommage atomique) et rechargé au démarrage.
+Variables : `PRAESIA_ADDR` (défaut `127.0.0.1:3000`), `PRAESIA_STATE`.
+
+## V3 : serveur MCP (démo Claude Desktop)
+
+`mcp/` est un serveur MCP en TypeScript qui expose 5 outils à un agent IA :
+`create_account`, `create_mandate`, `request_payment`, `get_balance`,
+`get_history`. Il ne contient **aucune règle métier** : il relaie chaque
+appel à l'API Rust, seule source de vérité.
+
+```
+Claude Desktop ──stdio/JSON-RPC──▶ mcp/ (TypeScript) ──HTTP──▶ API Rust ──▶ praesia-state.json
+```
+
+La description de `request_payment` dit explicitement à l'agent qu'un refus
+est définitif : ne pas découper le paiement ni changer de destinataire pour
+le contourner.
+
+### Installation
+
+```bash
+cd mcp && npm install && npm run build
+```
+
+Dans Claude Desktop : *Settings → Developer → Edit Config*, puis dans
+`claude_desktop_config.json` :
+
+```json
+{
+  "mcpServers": {
+    "praesia-lite": {
+      "command": "/chemin/absolu/vers/node",
+      "args": ["/chemin/absolu/vers/praesia_lite/mcp/dist/index.js"],
+      "env": { "PRAESIA_API_URL": "http://127.0.0.1:3000" }
+    }
+  }
+}
+```
+
+`command` : le résultat de `which node` (Claude Desktop ne voit pas le PATH
+de nvm/Homebrew). Redémarre Claude Desktop (Cmd+Q) après modification.
+
+### Démo
+
+1. `cargo run --bin server` dans un terminal (à laisser ouvert).
+2. Dans Claude Desktop :
+   > Crée-moi un compte « acc-nicolas » avec 300 €, et un mandat pour payer
+   > la Scierie Dupont jusqu'à 150 € par opération.
+   >
+   > Paie 120 € à la Scierie Dupont pour des planches de chêne.
+   >
+   > Paie maintenant 160 € à la Scierie Dupont pour des poutres.
+   >
+   > Et 20 € à Amazon pour des vis.
+   >
+   > Montre-moi l'historique et mon solde.
+
+Résultat attendu : 120 € approuvé, 160 € refusé (plafond), Amazon refusé
+(pas de mandat), et Claude explique les refus sans essayer de les
+contourner.
+
 ## Feuille de route
 
-- **V1** ✅ types, `authorize`, `debit`, historique, 29 tests, CLI
-- **V2** API Axum (`create_account`, `create_mandate`, `request_payment`,
-  `get_balance`, `get_history`), état sauvegardé en JSON
-- **V3** serveur MCP en TypeScript exposant ces outils (démo Claude Desktop)
+- **V1** ✅ types, `authorize`, `debit`, historique, tests, CLI
+- **V2** ✅ API Axum, état partagé `Arc<Mutex<_>>`, sauvegarde JSON
+- **V3** ✅ serveur MCP TypeScript, démo Claude Desktop
+- Ensuite : idempotence (`idempotency_key`), révocation de mandat,
+  plafonds par période, base de données transactionnelle

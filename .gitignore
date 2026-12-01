@@ -1,1 +1,5 @@
 /target
+praesia-state.json
+praesia-state.json.tmp
+/mcp/node_modules
+/mcp/dist
