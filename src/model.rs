@@ -82,6 +82,7 @@ pub enum Decision {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PaymentError {
     AccountNotFound(AccountId),
+    AccountAlreadyExists(AccountId),
     /// Invariant violé : `debit` appelé sur un solde insuffisant.
     /// Ne devrait jamais arriver si `authorize` a été respecté.
     Overdraft,
